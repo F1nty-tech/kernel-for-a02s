@@ -37,12 +37,14 @@ jobs:
           ls drivers/kernelsu/Kbuild
           echo OK
 
-      - name: Fetch toolchains (gcc 4.9 aarch64/arm32 + clang 10)
+      - name: Fetch toolchains (gcc 4.9 aarch64/arm32 from LineageOS mirrors + clang 10)
         run: |
           mkdir toolchain && cd toolchain
-          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9
-          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9
-          git clone --depth=1 https://github.com/proprietary-stuff/llvm-arm-toolchain-ship-10.0
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 aarch64-linux-android-4.9
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 arm-linux-androideabi-4.9
+          git clone --depth=1 https://github.com/proprietary-stuff/llvm-arm-toolchain-ship-10.0 llvm-arm-toolchain-ship-10.0
+          ls aarch64-linux-android-4.9/bin/aarch64-linux-android-as
+          ls arm-linux-androideabi-4.9/bin/arm-linux-androideabi-as
           ls llvm-arm-toolchain-ship-10.0/bin/clang
 
       - name: Build kernel
@@ -50,11 +52,17 @@ jobs:
           cd kernel_src
           export ARCH=arm64
           TC=$(pwd)/../toolchain
-          export PATH=$TC/llvm-arm-toolchain-ship-10.0/bin:$PATH
+          # gcc-бины в PATH обязательно: Makefile сам ищет через which
+          # $(CROSS_COMPILE)elfedit для --prefix у clang, иначе он свалится
+          # на системный /usr/bin/as и умрёт с "unrecognized option '-EL'"
+          export PATH=$TC/aarch64-linux-android-4.9/bin:$TC/arm-linux-androideabi-4.9/bin:$PATH
+          echo "which check: $(which aarch64-linux-android-elfedit) / $(which arm-linux-androideabi-ld)"
           MAKE="make -j$(nproc) O=out ARCH=arm64 \
             CROSS_COMPILE=$TC/aarch64-linux-android-4.9/bin/aarch64-linux-android- \
             CROSS_COMPILE_ARM32=$TC/arm-linux-androideabi-4.9/bin/arm-linux-androideabi- \
-            CLANG_TRIPLE=aarch64-linux-gnu- CC=clang"
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CC=$TC/llvm-arm-toolchain-ship-10.0/bin/clang \
+            DTC_EXT=$(pwd)/tools/dtc"
           $MAKE a02q_open_defconfig
           $MAKE 2>&1 | tee ../build.log
           echo "--- boot artifacts ---"

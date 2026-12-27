@@ -31,6 +31,20 @@
  {
  	if (is_vmalloc_addr(buf))
  		vfree(buf);
+--- a/drivers/kernelsu/Kbuild
++++ b/drivers/kernelsu/Kbuild
+@@ -49,6 +49,11 @@
+ 
+ ccflags-y += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
+ ccflags-y += -I$(objtree)/security/selinux -include $(srctree)/include/uapi/asm-generic/errno.h
++# KSU: гарантируем сгенерированные selinux-заголовки (avc.h -> flask.h/av_permissions.h)
++# до компиляции объектов KSU: без этого гонка с security/selinux при -j даёт
++# 'flask.h file not found'. Бинарник genheaders к этому моменту уже собран
++# (цель vmlinux-dirs зависит от `scripts`). Запуск с cwd=out — идентичен реальной сборке.
++$(shell test -f $(objtree)/security/selinux/flask.h || (mkdir -p $(objtree)/security/selinux && $(objtree)/scripts/selinux/genheaders/genheaders $(objtree)/security/selinux/flask.h $(objtree)/security/selinux/av_permissions.h))
+ 
+ ifeq ($(filter /%,$(src)),)
+ KSU_KERNEL_DIR := $(srctree)/$(src)
 --- a/include/linux/susfs.h
 +++ b/include/linux/susfs.h
 @@ -164,6 +164,7 @@

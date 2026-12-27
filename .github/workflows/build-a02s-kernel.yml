@@ -1,4 +1,4 @@
-# downloads/build-a02s-kernel.yml (v4 — фикс -fuse-ld=lld, патч 0002, pregen flask.h)
+# downloads/build-a02s-kernel.yml (v5 — PATH с llvm первым; pregen flask.h внутри Kbuild KSU)
 name: Build F1nty Kernel A02s (KSU-Next + SuSFS)
 
 on:
@@ -41,6 +41,7 @@ jobs:
           grep -q "ksu_kvfree(const void" drivers/kernelsu/compat/kernel_compat.h
           grep -q "extern bool susfs_is_log_enabled" include/linux/susfs.h
           grep -q "S_IRWXO)" fs/open.c
+          grep -q "genheaders/genheaders" drivers/kernelsu/Kbuild
           echo OK
 
       - name: Fetch toolchains (gcc 4.9 aarch64/arm32 from LineageOS mirrors + clang 10)
@@ -59,11 +60,11 @@ jobs:
           set -o pipefail
           export ARCH=arm64
           TC=$(pwd)/../toolchain
-          # ВАЖНО: бины llvm должны идти ПЕРВЫМИ в PATH. В корневом Makefile этого
-          # дерева (строки 363-364) HOSTCC принудительно линкуется через
-          # -fuse-ld=lld, а ld.lld лежит только в bin/ тулчейна llvm. GCC-бины
-          # нужны clang'у для поиска префикса (which $(CROSS_COMPILE)elfedit) —
-          # AOSP-тулчейны gcc-4.9 на googlesource пустые, поэтому берем зеркала LineageOS.
+          # ВАЖНО: бины llvm идут ПЕРВЫМИ в PATH. В корневом Makefile этого дерева
+          # (строки 363-364) HOSTCC безусловно линкуется через -fuse-ld=lld, а ld.lld
+          # лежит только в bin/ тулчейна llvm. GCC-бины нужны clang'у для поиска
+          # префикса (which $(CROSS_COMPILE)elfedit); googlesource-репо gcc-4.9
+          # пустые, поэтому берём зеркала LineageOS.
           export PATH="$TC/llvm-arm-toolchain-ship-10.0/bin:$TC/aarch64-linux-android-4.9/bin:$TC/arm-linux-androideabi-4.9/bin:$PATH"
           MAKE="make -j$(nproc) O=out ARCH=arm64 \
             CROSS_COMPILE=$TC/aarch64-linux-android-4.9/bin/aarch64-linux-android- \
@@ -72,14 +73,9 @@ jobs:
             CC=$TC/llvm-arm-toolchain-ship-10.0/bin/clang \
             DTC_EXT=$(pwd)/tools/dtc"
           $MAKE a02q_open_defconfig
-          # Pre-generация selinux-заголовков: KSU (drivers/kernelsu) инклюдит avc.h,
-          # который тянет flask.h/av_permissions.h из out/security/selinux. Без этого
-          # первый же объект kernelsu/core падает на 'flask.h file not found'
-          # (гонка с security/selinux при параллельной сборке).
-          $MAKE scripts/selinux/genheaders
-          mkdir -p out/security/selinux
-          out/scripts/selinux/genheaders/genheaders out/security/selinux/flask.h out/security/selinux/av_permissions.h
-          ls -la out/security/selinux/
+          # Pre-gen selinux-заголовков для KSU делается самим drivers/kernelsu/Kbuild
+          # (патч 0002): $(shell) запускает genheaders при разборе Kbuild, а бинарник
+          # к этому моменту уже собран — цель vmlinux-dirs зависит от `scripts`.
           $MAKE 2>&1 | tee ../build.log
           echo "--- boot artifacts ---"
           ls -la out/arch/arm64/boot/

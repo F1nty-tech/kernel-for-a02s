@@ -1,0 +1,57 @@
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -375,7 +375,7 @@
+ 
+ 	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+ 
+-	if (mode & ~S_IRWXO	/* where's F_OK, X_OK, W_OK, R_OK? */
++	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
+ 		return -EINVAL;
+ 
+ 	override_cred = prepare_creds();
+--- a/drivers/kernelsu/compat/kernel_compat.c
++++ b/drivers/kernelsu/compat/kernel_compat.c
+@@ -163,7 +163,7 @@
+ 	void *newp;
+ 
+ 	if (oldsize >= newsize)
+-		return (void *)p;
++		return (void *)(uintptr_t)p;
+ 	newp = __kvmalloc(newsize, flags);
+ 	if (!newp)
+ 		return NULL;
+--- a/drivers/kernelsu/compat/kernel_compat.h
++++ b/drivers/kernelsu/compat/kernel_compat.h
+@@ -74,7 +74,7 @@
+ 	return buf;
+ }
+ 
+-static inline void ksu_kvfree(void *buf)
++static inline void ksu_kvfree(const void *buf)
+ {
+ 	if (is_vmalloc_addr(buf))
+ 		vfree(buf);
+--- a/include/linux/susfs.h
++++ b/include/linux/susfs.h
+@@ -164,6 +164,7 @@
+ /* set_log */
+ #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
+ void susfs_set_log(bool enabled);
++extern bool susfs_is_log_enabled;
+ #endif
+ /* spoof_cmdline_or_bootconfig */
+ #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+--- a/drivers/kernelsu/selinux/rules.c
++++ b/drivers/kernelsu/selinux/rules.c
+@@ -10,7 +10,11 @@
+ #include <linux/sched/types.h>
+ #endif
+ #include <linux/stop_machine.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+ #include <uapi/linux/sched/types.h>
++#else
++#include <uapi/linux/sched.h>
++#endif
+ 
+ #include "uapi/selinux.h"
+ #include "klog.h" // IWYU pragma: keep

@@ -1,3 +1,4 @@
+# downloads/build-a02s-kernel.yml (v4 — фикс -fuse-ld=lld, патч 0002, pregen flask.h)
 name: Build F1nty Kernel A02s (KSU-Next + SuSFS)
 
 on:
@@ -25,16 +26,21 @@ jobs:
           cd kernel_src
           git checkout cae495d1cb5eb5ae029550f71d5fdac2e92ee916
 
-      - name: Apply F1nty patch (KSU-Next v3.2.0-legacy + SuSFS v1.5.5 + WALT 10ms)
+      - name: Apply F1nty patches (KSU-Next v3.2.0-legacy + SuSFS v1.5.5 + WALT 10ms + clang10 fixes)
         run: |
           cd kernel_src
           git apply --check ../0001-a02s-ksu-next-susfs-walt.patch
           git apply ../0001-a02s-ksu-next-susfs-walt.patch
+          git apply --check ../0002-a02s-clang10-fixes.patch
+          git apply ../0002-a02s-clang10-fixes.patch
           echo "--- sanity checks ---"
           grep -q "ksu_handle_sys_reboot" kernel/reboot.c
           grep -q "CONFIG_KSU=y" arch/arm64/configs/a02q_open_defconfig
           ls fs/susfs.c fs/sus_su.c include/linux/susfs.h
           ls drivers/kernelsu/Kbuild
+          grep -q "ksu_kvfree(const void" drivers/kernelsu/compat/kernel_compat.h
+          grep -q "extern bool susfs_is_log_enabled" include/linux/susfs.h
+          grep -q "S_IRWXO)" fs/open.c
           echo OK
 
       - name: Fetch toolchains (gcc 4.9 aarch64/arm32 from LineageOS mirrors + clang 10)
@@ -50,13 +56,15 @@ jobs:
       - name: Build kernel
         run: |
           cd kernel_src
+          set -o pipefail
           export ARCH=arm64
           TC=$(pwd)/../toolchain
-          # ВАЖНО: PATH не трогаем! Тулчейны передаются абсолютными путями через
-          # CROSS_COMPILE/CROSS_COMPILE_ARM32, а Makefile сам находит ассемблер
-          # через which $(CROSS_COMPILE)elfedit (абсолютный путь работает без PATH).
-          # Если добавить тулчейн-бины в PATH, системный collect2 перестаёт
-          # находить ld и HOSTCC падает с "cannot find 'ld'".
+          # ВАЖНО: бины llvm должны идти ПЕРВЫМИ в PATH. В корневом Makefile этого
+          # дерева (строки 363-364) HOSTCC принудительно линкуется через
+          # -fuse-ld=lld, а ld.lld лежит только в bin/ тулчейна llvm. GCC-бины
+          # нужны clang'у для поиска префикса (which $(CROSS_COMPILE)elfedit) —
+          # AOSP-тулчейны gcc-4.9 на googlesource пустые, поэтому берем зеркала LineageOS.
+          export PATH="$TC/llvm-arm-toolchain-ship-10.0/bin:$TC/aarch64-linux-android-4.9/bin:$TC/arm-linux-androideabi-4.9/bin:$PATH"
           MAKE="make -j$(nproc) O=out ARCH=arm64 \
             CROSS_COMPILE=$TC/aarch64-linux-android-4.9/bin/aarch64-linux-android- \
             CROSS_COMPILE_ARM32=$TC/arm-linux-androideabi-4.9/bin/arm-linux-androideabi- \
@@ -64,6 +72,14 @@ jobs:
             CC=$TC/llvm-arm-toolchain-ship-10.0/bin/clang \
             DTC_EXT=$(pwd)/tools/dtc"
           $MAKE a02q_open_defconfig
+          # Pre-generация selinux-заголовков: KSU (drivers/kernelsu) инклюдит avc.h,
+          # который тянет flask.h/av_permissions.h из out/security/selinux. Без этого
+          # первый же объект kernelsu/core падает на 'flask.h file not found'
+          # (гонка с security/selinux при параллельной сборке).
+          $MAKE scripts/selinux/genheaders
+          mkdir -p out/security/selinux
+          out/scripts/selinux/genheaders/genheaders out/security/selinux/flask.h out/security/selinux/av_permissions.h
+          ls -la out/security/selinux/
           $MAKE 2>&1 | tee ../build.log
           echo "--- boot artifacts ---"
           ls -la out/arch/arm64/boot/
